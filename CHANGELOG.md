@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Abandoned Streamable HTTP sessions no longer lock clients out.** A client
+  that exits without sending `DELETE /mcp` left its session open for good, and
+  after 100 of them the server answered every new client with 503 until it was
+  restarted. A session with no request for `SESSION_IDLE_MINUTES` (default 60)
+  is now closed; a client that comes back to one gets a 404 and starts another.
+
 ## [2.1.0] - 2026-09-04
 
 ### Added

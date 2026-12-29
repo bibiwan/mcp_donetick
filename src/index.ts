@@ -20,6 +20,7 @@ interface StreamableSessionData {
   transport: StreamableHTTPServerTransport;
   client: DoneTickClient;
   createdAt: Date;
+  lastUsedAt: number;
 }
 
 const MAX_SESSIONS = 100;
@@ -293,6 +294,7 @@ const handleStreamableRequest = async (req: Request, res: Response) => {
   let session = sessionIdHeader ? streamableSessions.get(sessionIdHeader) : undefined;
 
   if (session) {
+    session.lastUsedAt = Date.now();
     try {
       await session.transport.handleRequest(req, res, req.body);
     } catch (err: any) {
@@ -335,6 +337,7 @@ const handleStreamableRequest = async (req: Request, res: Response) => {
         transport,
         client: doneTickClient,
         createdAt: new Date(),
+        lastUsedAt: Date.now(),
       });
       console.log(`[Streamable HTTP] Session initialized: ${sessionId} (Active sessions: ${streamableSessions.size})`);
     },
@@ -362,10 +365,36 @@ app.post('/mcp', handleStreamableRequest);
 app.get('/mcp', handleStreamableRequest);
 app.delete('/mcp', handleStreamableRequest);
 
+/**
+ * Closes Streamable HTTP sessions with no request for `sessionIdleMinutes`.
+ *
+ * Unlike SSE, this transport has no connection whose end marks the end of the
+ * session: a client that exits without sending DELETE leaves its session behind,
+ * and enough of those reach MAX_SESSIONS and lock every client out. A client
+ * whose session was closed gets a 404 and starts a new one, as the spec asks.
+ */
+async function closeIdleSessions(now: number = Date.now()): Promise<number> {
+  const idleMs = config.sessionIdleMinutes * 60_000;
+  const idle = [...streamableSessions].filter(([, session]) => now - session.lastUsedAt >= idleMs);
+  for (const [sessionId, session] of idle) {
+    streamableSessions.delete(sessionId);
+    try {
+      await session.transport.close();
+    } catch (err) {
+      console.error(`[Streamable HTTP] Error closing idle session ${sessionId}:`, err);
+    }
+  }
+  if (idle.length > 0) {
+    console.log(`[Streamable HTTP] Closed ${idle.length} idle sessions (Active sessions: ${streamableSessions.size})`);
+  }
+  return idle.length;
+}
+
 // ==================== START SERVER ====================
 
 let serverInstance: any = null;
 if (process.env.NODE_ENV !== 'test') {
+  setInterval(() => void closeIdleSessions(), 60_000).unref();
   serverInstance = app.listen(config.port, config.host, () => {
     console.log(`====================================================`);
     console.log(` DoneTick MCP HTTP Stream Server`);
@@ -377,4 +406,4 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, extractToken, authenticateRequest, safeCompare, sessions, streamableSessions, serverInstance };
+export { app, extractToken, authenticateRequest, safeCompare, sessions, streamableSessions, closeIdleSessions, serverInstance };

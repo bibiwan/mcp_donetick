@@ -76,4 +76,13 @@ describe('Config module', () => {
     const { config } = await import('../src/config.js');
     expect(config.defaultDonetickToken).toBe('access-token-test');
   });
+
+  it('should read SESSION_IDLE_MINUTES and fall back to 60 for anything unusable', async () => {
+    const { sanitizeIdleMinutes } = await import('../src/config.js');
+    expect(sanitizeIdleMinutes('15')).toBe(15);
+    expect(sanitizeIdleMinutes(' 0.5 ')).toBe(0.5);
+    for (const raw of [undefined, '', '0', '-5', 'soon', 'Infinity']) {
+      expect(sanitizeIdleMinutes(raw)).toBe(60);
+    }
+  });
 });

@@ -134,6 +134,8 @@ services:
       # Resolves date-only inputs such as "2026-08-30" to a local hour
       - DONETICK_TIMEZONE=Europe/Paris
       - DONETICK_DEFAULT_DUE_TIME=18:00
+      # Close Streamable HTTP sessions with no request for this long
+      - SESSION_IDLE_MINUTES=60
       - MCP_AUTH_TOKEN=
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]

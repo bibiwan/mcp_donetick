@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
-import { app, extractToken, authenticateRequest, sessions, streamableSessions } from '../src/index.js';
+import { app, extractToken, authenticateRequest, sessions, streamableSessions, closeIdleSessions } from '../src/index.js';
 import { config } from '../src/config.js';
 
 describe('HTTP / SSE Server Endpoints', () => {
@@ -255,6 +255,7 @@ describe('HTTP / SSE Server Endpoints', () => {
         transport: mockTransport as any,
         client: {} as any,
         createdAt: new Date(),
+        lastUsedAt: 0,
       });
 
       const res = await request(app)
@@ -277,6 +278,7 @@ describe('HTTP / SSE Server Endpoints', () => {
         transport: mockTransport as any,
         client: {} as any,
         createdAt: new Date(),
+        lastUsedAt: 0,
       });
 
       const res = await request(app)
@@ -297,6 +299,7 @@ describe('HTTP / SSE Server Endpoints', () => {
         transport: mockTransport as any,
         client: {} as any,
         createdAt: new Date(),
+        lastUsedAt: 0,
       });
 
       const res = await request(app)
@@ -307,6 +310,77 @@ describe('HTTP / SSE Server Endpoints', () => {
 
       expect(res.status).toBe(500);
       expect(res.body.error).toBe('Transport broken');
+    });
+  });
+
+  describe('Idle Streamable HTTP sessions', () => {
+    const HOUR = 60 * 60_000;
+    const initialize = () =>
+      request(app)
+        .post('/mcp')
+        .set('Authorization', 'Bearer valid-test-token')
+        .set('Accept', 'application/json, text/event-stream')
+        .send({
+          jsonrpc: '2.0',
+          method: 'initialize',
+          id: 1,
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test-client', version: '1.0.0' },
+          },
+        });
+    const listTools = (sessionId: string) =>
+      request(app)
+        .post('/mcp')
+        .set('Authorization', 'Bearer valid-test-token')
+        .set('Accept', 'application/json, text/event-stream')
+        .set('mcp-session-id', sessionId)
+        .send({ jsonrpc: '2.0', method: 'tools/list', id: 2 });
+
+    it('closes a session unused for the idle time, and the client can start another', async () => {
+      const first = (await initialize()).headers['mcp-session-id'];
+
+      expect(await closeIdleSessions(Date.now() + HOUR + 1000)).toBe(1);
+      expect(streamableSessions.size).toBe(0);
+      expect((await listTools(first)).status).toBe(404);
+
+      const second = await initialize();
+      expect(second.status).toBe(200);
+      expect((await listTools(second.headers['mcp-session-id'])).status).toBe(200);
+    });
+
+    it('keeps a session that was used within the idle time', async () => {
+      const sessionId = (await initialize()).headers['mcp-session-id'];
+      streamableSessions.get(sessionId)!.lastUsedAt = Date.now() - 2 * HOUR;
+
+      expect((await listTools(sessionId)).status).toBe(200);
+      expect(await closeIdleSessions()).toBe(0);
+      expect(streamableSessions.has(sessionId)).toBe(true);
+    });
+
+    it('makes room again when abandoned sessions reached the cap', async () => {
+      for (let i = 0; i < 100; i++) {
+        expect((await initialize()).status).toBe(200);
+      }
+      expect((await initialize()).status).toBe(503);
+
+      expect(await closeIdleSessions(Date.now() + HOUR + 1000)).toBe(100);
+      expect((await initialize()).status).toBe(200);
+    });
+
+    it('drops the session even when closing it fails', async () => {
+      const close = vi.fn().mockRejectedValue(new Error('already gone'));
+      streamableSessions.set('stuck', {
+        transport: { close } as any,
+        client: {} as any,
+        createdAt: new Date(),
+        lastUsedAt: 0,
+      });
+
+      expect(await closeIdleSessions()).toBe(1);
+      expect(close).toHaveBeenCalled();
+      expect(streamableSessions.size).toBe(0);
     });
   });
 });

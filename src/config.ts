@@ -13,6 +13,8 @@ export interface ServerConfig {
   timeZone: string;
   /** Time of day applied to date-only inputs such as `2026-08-30`. */
   defaultDueTime: string;
+  /** Minutes without a request before a Streamable HTTP session is closed. */
+  sessionIdleMinutes: number;
 }
 
 /** Accepts `HH:mm` / `HH:mm:ss`, falling back to 18:00 for anything else. */
@@ -48,6 +50,12 @@ export function sanitizeUrl(rawUrl?: string): string {
   }
 }
 
+/** Accepts a positive number of minutes, falling back to 60 for anything else. */
+export function sanitizeIdleMinutes(raw?: string): number {
+  const value = Number((raw || '').trim());
+  return Number.isFinite(value) && value > 0 ? value : 60;
+}
+
 export const config: ServerConfig = {
   port: parseInt(process.env.PORT || '3000', 10),
   host: process.env.HOST || '0.0.0.0',
@@ -61,4 +69,5 @@ export const config: ServerConfig = {
   logLevel: (process.env.LOG_LEVEL as 'debug' | 'info' | 'warn' | 'error') || 'info',
   timeZone: sanitizeTimeZone(process.env.DONETICK_TIMEZONE || process.env.TZ),
   defaultDueTime: sanitizeDueTime(process.env.DONETICK_DEFAULT_DUE_TIME),
+  sessionIdleMinutes: sanitizeIdleMinutes(process.env.SESSION_IDLE_MINUTES),
 };
